@@ -1,4 +1,4 @@
-"""Read-only GitHub App access: installations, repositories, branches, clone.
+"""GitHub App access: installations, repositories, branches, clone, draft PRs.
 
 Authentication is two-legged and deliberately stateless:
 
@@ -12,21 +12,27 @@ nothing that can reach anyone's repository, and revoking the App's
 installation takes effect immediately rather than when a stored token
 expires.
 
-The App is registered with `Contents: read-only`, so push, PR creation and
-any other write are refused by GitHub itself, not merely absent from this
-module.
+Writes are limited to one shape: a new branch, file updates on that
+branch, and a *draft* pull request from it (see the bottom of this module
+and app.services.pull_request). Nothing here can write to an existing
+branch, merge, or delete. Those calls need the App's `Contents` and
+`Pull requests` permissions set to read and write; with read-only
+permissions GitHub refuses them and everything else keeps working.
 """
 
 import asyncio
+import base64
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import jwt
 
 from app.core.config import get_settings
 from app.integrations.github.exceptions import (
+    BranchExistsError,
     GitHubAPIError,
     GitHubNotConfiguredError,
     RepositoryNotPermittedError,
@@ -261,3 +267,79 @@ async def _head_sha(repository: Path) -> str:
     if process.returncode != 0:
         raise GitHubAPIError("could not read the cloned commit SHA")
     return stdout.decode().strip()
+
+
+# --- Draft pull requests ------------------------------------------------
+#
+# The only write path to GitHub. Each function takes an installation token
+# minted by the caller for this one operation, so a whole PR is opened with
+# a single token that is never stored.
+
+
+async def _send(method: str, url: str, token: str, payload: dict[str, Any] | None = None) -> Any:
+    headers = {"Accept": _ACCEPT, "Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        response = await client.request(method, url, headers=headers, json=payload)
+    if response.status_code == 403:
+        raise GitHubAPIError(
+            "GitHub refused the write. The Design Drift GitHub App needs 'Contents' and "
+            "'Pull requests' set to read and write, accepted on this installation."
+        )
+    if response.status_code == 422 and "already exists" in response.text.lower():
+        raise BranchExistsError("that branch already exists")
+    if response.status_code >= 400:
+        # Body deliberately not echoed, as in _request.
+        raise GitHubAPIError(f"GitHub {method} failed with status {response.status_code}")
+    return response.json()
+
+
+async def get_file(token: str, full_name: str, path: str, ref: str) -> tuple[str, str]:
+    """A file's text and blob SHA at `ref`."""
+    data = await _send(
+        "GET", f"{API_BASE}/repos/{full_name}/contents/{quote(path)}?ref={quote(ref)}", token
+    )
+    if not isinstance(data, dict) or data.get("type") != "file" or "content" not in data:
+        raise GitHubAPIError(f"{path} is not a regular file in {full_name}")
+    text = base64.b64decode(str(data["content"])).decode("utf-8")
+    return text, str(data["sha"])
+
+
+async def create_branch(token: str, full_name: str, branch: str, from_sha: str) -> None:
+    await _send(
+        "POST",
+        f"{API_BASE}/repos/{full_name}/git/refs",
+        token,
+        {"ref": f"refs/heads/{branch}", "sha": from_sha},
+    )
+
+
+async def update_file(
+    token: str, full_name: str, *, path: str, text: str, blob_sha: str, branch: str, message: str
+) -> None:
+    """Commit one file's new contents onto `branch` (never the default branch;
+    the caller only ever passes the branch it just created)."""
+    await _send(
+        "PUT",
+        f"{API_BASE}/repos/{full_name}/contents/{quote(path)}",
+        token,
+        {
+            "message": message,
+            "content": base64.b64encode(text.encode("utf-8")).decode("ascii"),
+            "sha": blob_sha,
+            "branch": branch,
+        },
+    )
+
+
+async def create_draft_pull_request(
+    token: str, full_name: str, *, head: str, base: str, title: str, body: str
+) -> dict[str, Any]:
+    data = await _send(
+        "POST",
+        f"{API_BASE}/repos/{full_name}/pulls",
+        token,
+        {"title": title, "head": head, "base": base, "body": body, "draft": True},
+    )
+    if not isinstance(data, dict):
+        raise GitHubAPIError("unexpected pull request payload")
+    return data

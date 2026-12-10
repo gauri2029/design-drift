@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   applyDesignAnalysisFixes,
   fetchDesignAnalyses,
+  openDesignAnalysisPullRequest,
   streamDesignAnalysis,
   reviewDesignAnalysisFixes,
   verifyDesignAnalysis,
@@ -25,6 +26,7 @@ interface UseDesignAnalysesResult {
   reviewFixes: (analysisId: string, decisions: FixDecisionItem[]) => Promise<void>
   applyFixes: (analysisId: string) => Promise<void>
   verifyFixes: (analysisId: string, targetUrl?: string) => Promise<void>
+  openPullRequest: (analysisId: string) => Promise<void>
 }
 
 export function useDesignAnalyses(projectId: string): UseDesignAnalysesResult {
@@ -97,8 +99,14 @@ export function useDesignAnalyses(projectId: string): UseDesignAnalysesResult {
     [projectId, replaceAnalysis],
   )
 
+  const openPullRequest = useCallback(
+    async (analysisId: string) => {
+      replaceAnalysis(await openDesignAnalysisPullRequest(projectId, analysisId))
+    },
+    [projectId, replaceAnalysis],
+  )
+
   return {
-    // The list endpoint returns newest first, so [0] is the latest run.
     // The list endpoint returns newest first, so [0] is the latest run.
     latestAnalysis: analyses[0] ?? null,
     analyses,
@@ -110,5 +118,6 @@ export function useDesignAnalyses(projectId: string): UseDesignAnalysesResult {
     reviewFixes,
     applyFixes,
     verifyFixes,
+    openPullRequest,
   }
 }

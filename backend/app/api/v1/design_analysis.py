@@ -9,6 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.auth import current_user_or_demo
 from app.db.session import get_db
 from app.integrations.axe.exceptions import AccessibilityScanError
+from app.integrations.github.exceptions import (
+    GitHubAPIError,
+    GitHubNotConfiguredError,
+    RepositoryNotPermittedError,
+)
 from app.integrations.llm.exceptions import LLMNotConfiguredError, LLMResponseError
 from app.integrations.playwright.exceptions import PlaywrightCaptureError
 from app.integrations.storage.base import StorageBackend
@@ -21,6 +26,7 @@ from app.schemas.verification import VerificationRequest
 from app.services import demo as demo_service
 from app.services import design_analysis as design_analysis_service
 from app.services import projects as projects_service
+from app.services import pull_request as pull_request_service
 from app.services import verification as verification_service
 from app.services.demo import DemoReadOnlyError
 from app.services.design_analysis import (
@@ -28,11 +34,13 @@ from app.services.design_analysis import (
     FixReviewError,
     ProjectNotAnalyzableError,
 )
+from app.services.github import InstallationNotLinkedError
 from app.services.patch_export import (
     NothingToExportError,
     build_patch,
     build_patch_from_proposal,
 )
+from app.services.pull_request import PullRequestError
 from app.services.verification import NotVerifiableError
 from app.tools.repo_search import SourceNotAccessibleError
 
@@ -50,7 +58,6 @@ async def _get_project_or_404(project_id: UUID, db: AsyncSession, owner_id: UUID
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project not found")
     return project
-
 
 
 async def _get_mutable_project_or_404(
@@ -78,9 +85,7 @@ async def create_design_analysis(
     storage: StorageBackend = Depends(get_storage_backend),
     user: User = Depends(current_user_or_demo),
 ) -> DesignAnalysisRead:
-    project = await _get_mutable_project_or_404(
-        project_id, db, user.id, "starting a new run"
-    )
+    project = await _get_mutable_project_or_404(project_id, db, user.id, "starting a new run")
     try:
         analysis = await design_analysis_service.create_design_analysis(db, project, storage)
     except ProjectNotAnalyzableError as exc:
@@ -189,9 +194,7 @@ async def apply_design_analysis_fixes(
     being set. It writes files and nothing else — no git, ever
     (docs/principles.md #5).
     """
-    project = await _get_mutable_project_or_404(
-        project_id, db, user.id, "applying patches"
-    )
+    project = await _get_mutable_project_or_404(project_id, db, user.id, "applying patches")
     analysis = await design_analysis_service.get_design_analysis(db, project_id, design_analysis_id)
     if analysis is None:
         raise HTTPException(
@@ -203,6 +206,35 @@ async def apply_design_analysis_fixes(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except SourceNotAccessibleError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return DesignAnalysisRead.model_validate(analysis)
+
+
+@router.post("/{design_analysis_id}/pull-request", response_model=DesignAnalysisRead)
+async def open_design_analysis_pull_request(
+    project_id: UUID,
+    design_analysis_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user_or_demo),
+) -> DesignAnalysisRead:
+    """Open this run's approved patches as a draft PR on the project's repo.
+
+    Owner-only and refused on the demo, like every write. Opens at most one
+    PR per run; repeating the request returns the one already opened.
+    """
+    project = await _get_mutable_project_or_404(project_id, db, user.id, "opening a pull request")
+    analysis = await design_analysis_service.get_design_analysis(db, project_id, design_analysis_id)
+    if analysis is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="design analysis not found"
+        )
+    try:
+        analysis = await pull_request_service.open_draft_pull_request(db, project, analysis)
+    except PullRequestError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InstallationNotLinkedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except (GitHubAPIError, GitHubNotConfiguredError, RepositoryNotPermittedError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return DesignAnalysisRead.model_validate(analysis)
 
 
@@ -276,9 +308,7 @@ async def verify_design_analysis(
     workflow, so it's an explicit action rather than something that
     follows applying automatically.
     """
-    project = await _get_mutable_project_or_404(
-        project_id, db, user.id, "running verification"
-    )
+    project = await _get_mutable_project_or_404(project_id, db, user.id, "running verification")
     analysis = await design_analysis_service.get_design_analysis(db, project_id, design_analysis_id)
     if analysis is None:
         raise HTTPException(
@@ -383,9 +413,7 @@ async def stream_design_analysis(
     since sent. The client has to read errors off the stream.
     """
 
-    project = await _get_mutable_project_or_404(
-        project_id, db, user.id, "starting a new run"
-    )
+    project = await _get_mutable_project_or_404(project_id, db, user.id, "starting a new run")
 
     async def events() -> AsyncIterator[str]:
         try:

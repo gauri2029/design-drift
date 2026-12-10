@@ -175,10 +175,14 @@ async def test_anonymous_cannot_review_apply_or_verify(demo_settings):
         review = await client.put(f"{base}/fix-review", json=VALID_REVIEW)
         applied = await client.post(f"{base}/apply")
         verified = await client.post(f"{base}/verify", json={"target_url": None})
+        pull_request = await client.post(f"{base}/pull-request")
 
     assert review.status_code == 403
     assert applied.status_code == 403
     assert verified.status_code == 403
+    # Opening a PR writes to someone's GitHub repository: the demo must
+    # never reach that, whatever the stored run contains.
+    assert pull_request.status_code == 403
 
 
 async def test_anonymous_cannot_delete_the_demo_project(demo_settings):
@@ -386,6 +390,7 @@ async def test_mutating_routes_still_require_a_token_with_demo_mode_off(monkeypa
             "fix-review": await client.put(f"{base}/fix-review", json=VALID_REVIEW),
             "apply": await client.post(f"{base}/apply"),
             "verify": await client.post(f"{base}/verify", json={"target_url": None}),
+            "pull-request": await client.post(f"{base}/pull-request"),
             "delete": await client.delete(f"/api/v1/projects/{project.id}"),
         }
 
@@ -397,6 +402,7 @@ async def test_mutating_routes_still_require_a_token_with_demo_mode_off(monkeypa
         "fix-review": 401,
         "apply": 401,
         "verify": 401,
+        "pull-request": 401,
         "delete": 401,
     }
 

@@ -39,7 +39,8 @@ Design Drift does the tedious half and leaves the judgement to you:
 | **Opens the real page** | Playwright, several viewport widths, plus axe-core against the live DOM |
 | **Reports what drifted** | Pixel diff *and* a multimodal model reading it, triaged by severity |
 | **Finds the code** | Searches the repo and names the file and line range responsible |
-| **Drafts the patch** | A diff, shown to you, applied to nothing |
+| **Drafts the patch** | A diff, shown to you, applied to nothing until you approve it |
+| **Opens a draft PR** | Approved patches only, on a new branch, merge left to you |
 | **Verifies the fix** | Re-captures after you rebuild and says whether it actually worked |
 
 
@@ -55,9 +56,10 @@ Design Drift does the tedious half and leaves the judgement to you:
 
 *Real agent-generated results. Human-reviewed patches. No automatic repository changes.*
 
-It never commits, never pushes, never opens a pull request. The GitHub App's
-permission is `Contents: read-only`, so a write is impossible rather than
-merely absent from the code. You export the patch and apply it yourself.
+Nothing reaches your repository until you approve it, and then only one way:
+a **draft** pull request on a fresh branch, cut from the exact commit that was
+analyzed. It never writes to an existing branch, never merges, and never
+touches `.github/`. Or skip GitHub and export a `git apply` ready patch.
 
 ---
 
@@ -193,7 +195,12 @@ everything runs live.
   an `owner_id`, so forgetting it is a type error rather than a silent hole.
   Cross-account access is a 404, never a 403. A 403 would confirm the id is
   real.
-- **GitHub is read-only by permission** (`Contents: read`). Public
+- **GitHub writes have exactly one shape.** A new branch, file updates on
+  that branch, and a *draft* PR, all through the REST API with a token
+  minted for that one request. Approved patches only; paths are checked
+  before anything is fetched or written (`../`, `.github/`, `.git/` and
+  non-source files are refused); at most 10 files per PR; one PR per run.
+  Public
   repositories only: private-repo LLM analysis is deliberately deferred,
   because the free-tier Gemini data terms may not protect confidential code.
 - **Each run clones into its own workspace**, outside the repo and
@@ -234,12 +241,11 @@ not root.
 
 ## Future work
 
-**Agent-generated draft pull requests.** Today you review the patches,
-approve the ones you want, and export a diff to apply yourself. Next: the
-same approved patches opened as a **draft** PR on a branch. Draft, on a
-branch, never to the default branch, and still only after the human approval
-step. That requires a write scope the App does not currently hold, which is
-the point: the boundary moves deliberately, not by accident.
+**PRs authored by you, not the App.** Draft PRs are opened today through
+the GitHub App's installation. Next: GitHub sign-in (user-to-server tokens),
+so a PR carries your identity and can only reach repositories you can
+already push to. After that, PR review comments fed back to the Fix Agent
+for a second pass.
 
 Also queued: per-component analysis rather than whole-page, project sharing
 (the ownership check is already the single place that would change), and

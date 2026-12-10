@@ -13,3 +13,7 @@ class RepositoryNotPermittedError(Exception):
     the refusal is a policy of ours (see client.assert_analyzable), so the
     message explains rather than pretending the repo isn't there.
     """
+
+
+class BranchExistsError(GitHubAPIError):
+    """The branch a draft PR would be opened from is already there."""
