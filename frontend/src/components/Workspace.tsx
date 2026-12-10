@@ -9,6 +9,7 @@ import {
   type DesignAnalysis,
   type FixDecision,
   type Project,
+  type PullRequestRecord,
 } from '../lib/api'
 import { buildIssues, issueHeadline, summarise, verdict, type Issue } from '../lib/issues'
 import { useCursorLight, withViewTransition } from '../lib/motion'
@@ -48,6 +49,7 @@ export function Workspace({
     reviewFixes,
     applyFixes,
     verifyFixes,
+    openPullRequest,
   } = useDesignAnalyses(project.id)
 
   const [view, setView] = useState<View>('drift')
@@ -202,6 +204,7 @@ export function Workspace({
             onReview={reviewFixes}
             onApply={applyFixes}
             onVerify={verifyFixes}
+            onOpenPullRequest={openPullRequest}
             demoLocked={demoLocked}
           />
         )}
@@ -423,6 +426,7 @@ function Fix({
   onReview,
   onApply,
   onVerify,
+  onOpenPullRequest,
   demoLocked = false,
 }: {
   project: Project
@@ -436,6 +440,7 @@ function Fix({
   ) => Promise<void>
   onApply: (id: string) => Promise<void>
   onVerify: (id: string, targetUrl?: string) => Promise<void>
+  onOpenPullRequest: (id: string) => Promise<void>
   demoLocked?: boolean
 }) {
   const [decisions, setDecisions] = useState<Record<string, FixDecision>>({})
@@ -449,6 +454,13 @@ function Fix({
   const approved = Object.values(decisions).filter((d) => d === 'approved').length
   const written = (analysis.fix_application?.fixes ?? []).filter((f) => f.applied).length
   const unresolved = (analysis.verification?.findings ?? []).some((f) => f.verdict !== 'resolved')
+  // Saved approvals, as opposed to `approved` (unsaved picks in the dock).
+  // A PR is built from what was saved, so that is what gates the button.
+  const savedApproved = (analysis.fix_review?.decisions ?? []).filter(
+    (d) => d.decision === 'approved',
+  ).length
+  const pr = analysis.pull_request ?? null
+  const canOpenPr = Boolean(project.github_repo_full_name) && savedApproved > 0 && !pr
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -493,7 +505,7 @@ function Fix({
       {/* The action dock. Floats above the list and appears only when there
           is something to do - a sticky side rail saying "approve something
           first" was a permanent column of instructions. */}
-      {(approved > 0 || written > 0) && !dockHidden && (
+      {(approved > 0 || written > 0 || canOpenPr || pr) && !dockHidden && (
         <div className="sticky bottom-4 z-30 mt-5 flex justify-center">
           {/* One line and the actions, on a single row. The explanation
               that used to live here is in the outcome panel above, where
@@ -539,9 +551,29 @@ function Fix({
                   Apply again
                 </Button>
               )}
+              {canOpenPr && approved === 0 && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy || demoLocked}
+                  onClick={() => void act(() => onOpenPullRequest(analysis.id))}
+                >
+                  {busy ? 'Opening…' : 'Open draft PR'}
+                </Button>
+              )}
+              {pr && (
+                <a
+                  href={pr.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center rounded-xl px-3 text-[13px] font-medium text-accent transition-colors hover:bg-tint"
+                >
+                  View PR #{pr.number}
+                </a>
+              )}
               {written > 0 && (
-                /* Design Drift never pushes or opens a PR, so this is how
-                   a change reaches a repository: the user applies it. */
+                /* The manual route, still offered next to the PR: a diff
+                   to apply yourself, for a repo the App can't write to. */
                 <Button
                   size="sm"
                   variant="ghost"
@@ -574,6 +606,17 @@ function Fix({
         </div>
       )}
 
+            {project.github_repo_full_name && (savedApproved > 0 || pr) && (
+              <PullRequestPanel
+                repo={project.github_repo_full_name}
+                pr={pr}
+                approvedCount={savedApproved}
+                busy={busy}
+                locked={demoLocked}
+                onOpen={() => void act(() => onOpenPullRequest(analysis.id))}
+              />
+            )}
+
             {/* What just happened, and what is left to do.
                 Applying writes files on the server and changes nothing on
                 screen, so without this the click appears to do nothing and
@@ -582,13 +625,23 @@ function Fix({
               <div className="animate-rise mt-4 rounded-2xl border border-ok/30 bg-ok/10 p-4">
                 <p className="flex items-center gap-2 text-[13px] font-medium text-ok">
                   <span aria-hidden="true">✓</span>
-                  Written to your checkout. Nothing was committed or pushed.
+                  Written to the run’s checkout. Nothing was committed or pushed.
                 </p>
                 <ol className="mt-2.5 space-y-1.5 text-[13px] leading-relaxed text-ink-dim">
                   <li>
-                    <span className="font-medium text-ink">1.</span> Download the patch and apply
-                    it in your own repository with <code className="text-ink">git apply</code>.
-                    Design Drift never commits or pushes.
+                    <span className="font-medium text-ink">1.</span>{' '}
+                    {project.github_repo_full_name ? (
+                      <>
+                        Open a draft PR (above) to review and merge the change in GitHub, or
+                        download the patch and <code className="text-ink">git apply</code> it
+                        yourself.
+                      </>
+                    ) : (
+                      <>
+                        Download the patch and apply it in your own repository with{' '}
+                        <code className="text-ink">git apply</code>.
+                      </>
+                    )}
                   </li>
                   <li>
                     <span className="font-medium text-ink">2.</span> Rebuild or redeploy the page
@@ -672,6 +725,101 @@ function Fix({
 
       <ComingNext />
     </div>
+  )
+}
+
+/** The hand-off to GitHub: approved patches as a draft pull request.
+ *
+ * Deliberately a panel and not just a button. What a reviewer needs to see
+ * before clicking is what will and won't happen: a new branch, a draft,
+ * only the approved changes, merge left to them.
+ */
+function PullRequestPanel({
+  repo,
+  pr,
+  approvedCount,
+  busy,
+  locked,
+  onOpen,
+}: {
+  repo: string
+  pr: PullRequestRecord | null
+  approvedCount: number
+  busy: boolean
+  locked: boolean
+  onOpen: () => void
+}) {
+  return (
+    <section
+      aria-labelledby="pr-panel-title"
+      className="animate-rise mt-4 rounded-2xl border border-accent/30 bg-accent/8 p-4 sm:p-5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent">
+            GitHub
+          </p>
+          <h3 id="pr-panel-title" className="font-display mt-1 text-[16px] font-bold text-ink">
+            {pr ? `Draft PR #${pr.number} is open on ${repo}` : `Open a draft pull request on ${repo}`}
+          </h3>
+        </div>
+        {pr ? (
+          <a
+            href={pr.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-ink transition-opacity hover:opacity-90"
+          >
+            View on GitHub <span aria-hidden="true">↗</span>
+          </a>
+        ) : (
+          <Button variant="primary" size="sm" disabled={busy || locked} onClick={onOpen}>
+            {busy ? 'Opening…' : `Open draft PR (${approvedCount})`}
+          </Button>
+        )}
+      </div>
+
+      {pr ? (
+        <div className="mt-3 space-y-2 text-[13px] text-ink-dim">
+          <p>
+            Branch <code className="font-mono text-[12px] text-ink">{pr.branch}</code> into{' '}
+            <code className="font-mono text-[12px] text-ink">{pr.base}</code>. A draft, so merging
+            is your call in GitHub’s review.
+          </p>
+          <ul className="space-y-1">
+            {pr.included.map((f) => (
+              <li key={f.finding_title}>
+                <span className="text-ok" aria-hidden="true">
+                  ✓{' '}
+                </span>
+                {f.finding_title}{' '}
+                <code className="font-mono text-[12px] text-ink-faint">{f.file_path}</code>
+              </li>
+            ))}
+            {pr.skipped.map((f) => (
+              <li key={f.finding_title}>
+                <span className="text-warn" aria-hidden="true">
+                  –{' '}
+                </span>
+                {f.finding_title}: left out ({f.reason})
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <ul className="mt-3 grid gap-1.5 text-[13px] text-ink-dim sm:grid-cols-2">
+          <li>• Only the {approvedCount} approved {approvedCount === 1 ? 'fix' : 'fixes'}</li>
+          <li>• On a new branch, never your default branch</li>
+          <li>• Opened as a draft: you review and merge</li>
+          <li>• Never touches workflow files</li>
+        </ul>
+      )}
+      {locked && !pr && (
+        <p className="mt-3 text-[12px] text-ink-faint">
+          Read-only demo: sign in and connect your own repository to open a PR.
+        </p>
+      )}
+    </section>
   )
 }
 

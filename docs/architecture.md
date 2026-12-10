@@ -458,15 +458,27 @@ the approved ones. Three requests rather than one paused run, because a
 review can take days and a resumable checkpoint held open across that is a
 liability, not a feature — the durable record is the row.
 
-The frontend surfaces Approve / Reject per finding, the diff, and an export.
-The backend never auto-applies a fix, and the product never creates, merges
-or pushes a pull request: the GitHub App's permission is `Contents:
-read-only`, so a write is impossible rather than merely absent from the
-code. The repository owner performs every Git operation.
+The frontend surfaces Approve / Reject per finding, the diff, an export,
+and **Open draft PR**. The backend never auto-applies a fix, and no agent
+node can reach GitHub: a PR is opened only by a fourth, explicit request
+from the project's owner (`POST .../design-analysis/{id}/pull-request`,
+`app/services/pull_request.py`). That request:
 
-Agent-created *draft* pull requests are the intended next step (see the
-README's Future work), and would need a write scope the App does not hold
-today.
+- uses approved patches only, re-validated from the stored proposal;
+- refuses `../`, absolute paths, `.github/`, `.git/` and non-source files
+  *before* fetching or writing anything, and caps a PR at 10 files;
+- fetches each file at the run's `source_commit_sha` and splices with the
+  same `apply_patches` code as local apply, so a stale patch is left out
+  and listed in the PR body rather than forced;
+- creates a fresh branch from that commit (never reusing an existing one),
+  commits through the Contents API, and opens the PR with `draft: true`;
+- is idempotent: the PR is stored on the run, and a retry returns it.
+
+No git runs on the server for this, and nothing merges. The App needs
+`Contents` and `Pull requests` set to read and write; with read-only
+permissions GitHub refuses the write and every other feature still works.
+Next: GitHub user sign-in, so PRs carry the user's identity rather than the
+App's.
 
 ## Storage (Phase 0)
 

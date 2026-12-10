@@ -16,6 +16,7 @@ from app.integrations.imaging.types import ComparisonResult
 from app.integrations.llm.types import VisualReviewResult
 from app.schemas.fix_application import FixApplication
 from app.schemas.fix_review import FixReview
+from app.schemas.pull_request import PullRequestRecord
 
 
 class DesignAnalysisRead(BaseModel):
@@ -50,4 +51,6 @@ class DesignAnalysisRead(BaseModel):
     # of one page from one that spans two.
     verification_target_url: str | None
     verification_diff_image_key: str | None
+    # The draft PR opened from the approved patches, if one has been.
+    pull_request: PullRequestRecord | None = None
     created_at: datetime

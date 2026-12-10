@@ -1,13 +1,8 @@
-/** What is deliberately not built yet, and why.
+/** Where the GitHub boundary sits today, and what moves it next.
  *
- * Placed at the end of the Fix view, where someone has just finished
- * reviewing patches and is about to export one - the exact moment the
- * question "why doesn't it just open the PR?" occurs to them.
- *
- * Phrased as a roadmap item rather than a feature, because it is one. The
- * current boundary is real: nothing in this codebase writes to git, and the
- * GitHub App's permission is Contents: read-only, so a push is impossible
- * rather than merely absent from the code (docs/principles.md #5).
+ * Placed at the end of the Fix view, where someone has just reviewed
+ * patches. "Today" is what is built (draft PRs from approved patches, see
+ * app/services/pull_request.py); "Next" is what is genuinely not.
  */
 export function ComingNext() {
   return (
@@ -16,14 +11,14 @@ export function ComingNext() {
       className="mt-8 rounded-3xl border border-dashed border-edge-hi bg-tint/40 p-5 sm:p-6"
     >
       <p className="inline-flex items-center gap-1.5 rounded-full border border-edge-hi bg-raised px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-faint">
-        Coming next
+        GitHub
       </p>
 
       <h3
         id="coming-next-title"
         className="font-display mt-3 text-[17px] font-bold leading-snug text-ink"
       >
-        Agent-generated GitHub pull requests
+        From approved fix to draft pull request
       </h3>
 
       <div className="mt-3 grid gap-5 sm:grid-cols-2">
@@ -32,10 +27,10 @@ export function ComingNext() {
             Today
           </p>
           <p className="mt-1.5 text-[13px] leading-relaxed text-ink-dim">
-            You review each proposed patch, approve the ones you want, and export
-            them as a unified diff. Applying it is your <code className="font-mono text-[12px] text-ink">git apply</code>,
-            on your machine. Design Drift never commits or pushes, and its GitHub
-            access is read-only by permission.
+            Approved patches open as a <em className="not-italic text-ink">draft</em>{' '}
+            pull request on a new branch, cut from the commit the run analyzed. Never
+            an existing branch, never a merge, never workflow files. Or export a diff
+            and <code className="font-mono text-[12px] text-ink">git apply</code> it yourself.
           </p>
         </div>
         <div>
@@ -43,10 +38,10 @@ export function ComingNext() {
             Next
           </p>
           <p className="mt-1.5 text-[13px] leading-relaxed text-ink-dim">
-            The same approved patches, opened as a <em className="not-italic text-ink">draft</em>{' '}
-            pull request on a branch for you to review in GitHub. Draft, on a
-            branch, never to the default branch, and still only after the human
-            approval step above. The review stays where the review belongs.
+            Sign in with GitHub, so a PR is opened with your own identity and can
+            only reach repositories you can already push to, instead of through
+            the App&rsquo;s installation. Then: PR review comments fed back to the
+            Fix Agent for a second pass.
           </p>
         </div>
       </div>

@@ -112,6 +112,10 @@ class DesignAnalysis(Base):
     # rather than the run's own target_url (see app.services.verification).
     verification_target_url: Mapped[str | None] = mapped_column(nullable=True)
     verification_diff_image_key: Mapped[str | None] = mapped_column(nullable=True)
+    # The draft PR opened from this run's approved patches
+    # (app.schemas.pull_request.PullRequestRecord). Null until someone opens
+    # one; set once, so a retry returns the same PR instead of a second.
+    pull_request: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -386,7 +386,45 @@ export interface DesignAnalysis {
   verification_screenshot_key: string | null
   verification_target_url: string | null
   verification_diff_image_key: string | null
+  // The draft PR opened from the approved patches, once one has been.
+  pull_request?: PullRequestRecord | null
   created_at: string
+}
+
+// Mirrors app/schemas/pull_request.py.
+export interface PullRequestFile {
+  finding_title: string
+  file_path: string
+  reason: string | null
+}
+
+export interface PullRequestRecord {
+  url: string
+  number: number
+  branch: string
+  base: string
+  opened_at: string
+  included: PullRequestFile[]
+  skipped: PullRequestFile[]
+}
+
+/** Open the run's approved patches as a draft PR. Idempotent server-side:
+ * a second call returns the PR already opened rather than another. */
+export async function openDesignAnalysisPullRequest(
+  projectId: string,
+  analysisId: string,
+): Promise<DesignAnalysis> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/projects/${projectId}/design-analysis/${analysisId}/pull-request`,
+    { method: 'POST', headers: authHeader() },
+  )
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: string } | null
+    throw new Error(body?.detail ?? `Couldn’t open the pull request (${response.status})`)
+  }
+
+  return (await response.json()) as DesignAnalysis
 }
 
 export async function fetchDesignAnalyses(projectId: string): Promise<DesignAnalysis[]> {

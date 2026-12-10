@@ -19,7 +19,7 @@ Browser ──▶ Vercel (static Vite bundle)
                 ├──▶ Render Postgres 16
                 ├──▶ /data            persistent disk: screenshots, diffs
                 ├──▶ Figma API        read a frame
-                ├──▶ GitHub App       read a public repo (Contents: read-only)
+                ├──▶ GitHub App       read a public repo, open draft PRs
                 └──▶ Gemini/Anthropic the model calls
 ```
 
@@ -267,8 +267,11 @@ and so does removing the `DEMO_MODE` check.
   empty CORS outside `local` is a startup error, not a log line.
 - **CORS is an allowlist.** Verified: the allowed origin is echoed, another
   origin gets no `Access-Control-Allow-Origin` at all.
-- **GitHub access is read-only by permission** (`Contents: read`), not merely
-  by the absence of code that writes. Pushes and PRs are impossible.
+- **GitHub writes are draft PRs only.** The App needs `Contents: read and
+  write` and `Pull requests: read and write` for this; the code only ever
+  creates a new branch, commits approved patches to it, and opens a draft
+  PR. It never pushes to an existing branch or merges. With read-only
+  permissions everything else still works and the PR button reports why.
 - **Private repositories are deliberately not supported for LLM analysis.**
   The free-tier Gemini data terms may not protect confidential code.
 - **The container runs as a non-root user** (`appuser`, uid 10001). It
